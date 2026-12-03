@@ -34,9 +34,8 @@ queue_t* queue_init(int max_count) {
 	q->add_attempts = q->get_attempts = 0;
 	q->add_count = q->get_count = 0;
 
-	sem_init(&q->items, 0, 0);
-	sem_init(&q->spaces, 0, max_count);
-	
+	sem_init(&q->items, 0, 0);  
+	sem_init(&q->spaces, 0, 1);
 	pthread_mutex_init(&q->lock_2, NULL);
 
 	err = pthread_create(&q->qmonitor_tid, NULL, qmonitor, q);
@@ -61,70 +60,61 @@ void queue_destroy(queue_t *q) {
 	}
 	sem_destroy(&q->items);
 	sem_destroy(&q->spaces);
-	sem_destroy(&q->lock_3);
-
+	pthread_mutex_destroy(&q->lock_2);
 	free(q);
 }
 
 int queue_add(queue_t *q, int val) {
-	sem_wait(&q->spaces);
-	qnode_t *new = malloc(sizeof(qnode_t));
-	if (!new) {
-        sem_post(&q->spaces);  
-        return 0;
+    qnode_t *new = malloc(sizeof(qnode_t));
+    if (!new) return 0;
+    new->val = val;
+    new->next = NULL;
+
+    pthread_mutex_lock(&q->lock_2);
+    while (q->count >= q->max_count) {   
+        pthread_mutex_unlock(&q->lock_2);
+        sem_wait(&q->spaces);           
+        pthread_mutex_lock(&q->lock_2);
     }
+    if (!q->first) q->first = q->last = new;
+    else { q->last->next = new; q->last = new; }
+    q->count++;
+    q->add_attempts++;
+    q->add_count++;
+    pthread_mutex_unlock(&q->lock_2);
 
-	new->val = val;
-	new->next = NULL;
-
-	pthread_mutex_lock(&q->lock_2);
-	q->add_attempts++;
-	if (!q->first)
-		q->first = q->last = new;
-	else {
-		q->last->next = new;
-		q->last = q->last->next;
-	}
-
-	q->count++;
-	q->add_count++;
-
-	pthread_mutex_unlock(&q->lock_2);
-
-	sem_post(&q->items);
-
-	return 1;
+    sem_post(&q->items);                
+    return 1;
 }
 
 int queue_get(queue_t *q, int *val) {
-	sem_wait(&q->items);
+    pthread_mutex_lock(&q->lock_2);
+    while (q->count == 0) {              
+        pthread_mutex_unlock(&q->lock_2);
+        sem_wait(&q->items);
+        pthread_mutex_lock(&q->lock_2);
+    }
+    qnode_t *tmp = q->first;
+    q->first = tmp->next;
+    if (!q->first) q->last = NULL;
+    q->count--;
+    q->get_attempts++;
+    q->get_count++;
+    pthread_mutex_unlock(&q->lock_2);
 
-	pthread_mutex_lock(&q->lock_2);
-
-	q->get_attempts++;
-
-	assert(q->count >= 0);
-
-	qnode_t *tmp = q->first; 
-
-	*val = tmp->val;
-	q->first = q->first->next;
-	q->count--;
-	q->get_count++;
-
-	pthread_mutex_unlock(&q->lock_2);
-	free(tmp);
-	sem_post(&q->spaces);
-	return 1;
+	*val = tmp->val; 
+    free(tmp);
+    sem_post(&q->spaces);                
+    return 1;
 }
 
 void queue_print_stats(queue_t *q) {
-	sem_wait(&q->lock_3);
-	
-	printf("queue stats: current size %d; attempts: (%ld %ld %ld); counts (%ld %ld %ld)\n",
-		q->count,
-		q->add_attempts, q->get_attempts, q->add_attempts - q->get_attempts,
-		q->add_count, q->get_count, q->add_count -q->get_count);
-		
-	sem_post(&q->lock_3);
+    pthread_mutex_lock(&q->lock_2);  
+    
+    printf("queue stats: current size %d; attempts: (%ld %ld %ld); counts (%ld %ld %ld)\n",
+        q->count,
+        q->add_attempts, q->get_attempts, q->add_attempts - q->get_attempts,
+        q->add_count, q->get_count, q->add_count - q->get_count);
+    
+    pthread_mutex_unlock(&q->lock_2); 
 }
