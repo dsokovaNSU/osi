@@ -71,11 +71,12 @@ int queue_add(queue_t *q, int val) {
     new->next = NULL;
 
     pthread_mutex_lock(&q->lock_2);
-    while (q->count >= q->max_count) {   
+    while (q->count >= q->max_count) {
         pthread_mutex_unlock(&q->lock_2);
-        sem_wait(&q->spaces);           
+        sem_wait(&q->spaces);
         pthread_mutex_lock(&q->lock_2);
     }
+    int was_empty = (q->count == 0);  
     if (!q->first) q->first = q->last = new;
     else { q->last->next = new; q->last = new; }
     q->count++;
@@ -83,13 +84,13 @@ int queue_add(queue_t *q, int val) {
     q->add_count++;
     pthread_mutex_unlock(&q->lock_2);
 
-    sem_post(&q->items);                
+    if (was_empty) sem_post(&q->items);   
     return 1;
 }
 
 int queue_get(queue_t *q, int *val) {
     pthread_mutex_lock(&q->lock_2);
-    while (q->count == 0) {              
+    while (q->count == 0) {
         pthread_mutex_unlock(&q->lock_2);
         sem_wait(&q->items);
         pthread_mutex_lock(&q->lock_2);
@@ -100,11 +101,12 @@ int queue_get(queue_t *q, int *val) {
     q->count--;
     q->get_attempts++;
     q->get_count++;
+    int not_full = (q->count == q->max_count - 1);  
     pthread_mutex_unlock(&q->lock_2);
 
-	*val = tmp->val; 
+    *val = tmp->val;
     free(tmp);
-    sem_post(&q->spaces);                
+    if (not_full) sem_post(&q->spaces);   
     return 1;
 }
 
