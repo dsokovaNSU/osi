@@ -31,3 +31,13 @@ gcc -o 1.7/test 1.7/test.c 1.7/uthread.c common/unity.c
 ```bash
 gcc -Wall -Wextra -g sema_queue.c  queue-threads.c -o queue -pthread
 ```
+
+
+#### прокси
+
+запуск 
+
+```
+make
+./proxy
+```
