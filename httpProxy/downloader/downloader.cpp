@@ -1,16 +1,29 @@
 #include "downloader.h"
 #include "../parser/picohttpparser.h"
+#include "../config.h"
 #include <iostream>
 #include <thread>
 #include <cstring>
 #include <vector>
 #include <cctype>
+#include <cerrno>
 #include <sys/socket.h>
 #include <netdb.h>
 #include <unistd.h>
 
-static const size_t CHUNK_SIZE = 64 * 1024;
-static const size_t MAX_CACHEABLE_SIZE = 1024 * 1024 * 1024;
+
+static bool send_all(int fd, const char* data, size_t len) {
+    size_t sent = 0;
+    while (sent < len) {
+        ssize_t r = send(fd, data + sent, len - sent, 0);
+        if (r <= 0) {
+            if (r < 0 && errno == EINTR) continue;
+            return false;
+        }
+        sent += r;
+    }
+    return true;
+}
 
 static int connect_to_origin(const std::string& host, int port) {
     struct addrinfo hints{}, *res = nullptr;
@@ -134,11 +147,11 @@ static void send_request(int fd, const std::string& host, const std::string& pat
                       "Host: " + host + "\r\n"
                       "User-Agent: StudyProxy/1.0\r\n"
                       "Connection: close\r\n\r\n";
-    send(fd, req.c_str(), req.length(), 0);
+    send_all(fd, req.c_str(), req.length());
 }
 
 static bool read_headers(int fd, std::vector<char>& header_buf) {
-    header_buf.reserve(8192);
+    header_buf.reserve(HEADER_BUFFER_SIZE);
     char tmp[1];
     while (true) {
         ssize_t r = recv(fd, tmp, 1, 0);
@@ -211,7 +224,7 @@ static void handle_non_200(Cache& cache, CacheEntry* entry, int origin_fd,
 
 static void handle_uncacheable(Cache& cache, CacheEntry* entry, int origin_fd,
                                long content_length, const std::string& content_type) {
-    std::cout << "[Downloader] Файл " << content_length / 1024 / 1024
+    std::cerr  << "[Downloader] Файл " << content_length / 1024 / 1024
               << " МБ больше лимита (" << MAX_CACHEABLE_SIZE / 1024 / 1024
               << " МБ). НЕ кэшируем, только стримим.\n";
 
@@ -245,14 +258,14 @@ static void handle_uncacheable(Cache& cache, CacheEntry* entry, int origin_fd,
     }
     entry->completion_cv.notify_all();
 
-    std::cout << "[Downloader] Стриминг завершён ("
+    std::cerr  << "[Downloader] Стриминг завершён ("
               << total_streamed / 1024 / 1024 << " МБ), НЕ закэшировано.\n";
     cache.release(entry->url);
 }
 
 static void handle_chunked(Cache& cache, CacheEntry* entry, int origin_fd,
                            const std::string& content_type) {
-    std::cout << "[Downloader] Chunked encoding — декодирую...\n";
+    std::cerr  << "[Downloader] Chunked encoding — декодирую...\n";
     size_t total = 0;
     long rc = read_chunked_body(origin_fd, entry, total);
     close(origin_fd);
@@ -274,7 +287,7 @@ static void handle_chunked(Cache& cache, CacheEntry* entry, int origin_fd,
         entry->completed = true;
     }
     entry->completion_cv.notify_all();
-    std::cout << "[Downloader] Chunked декодировано, " << total << " байт.\n";
+    std::cerr  << "[Downloader] Chunked декодировано, " << total << " байт.\n";
     cache.release(entry->url);
 }
 
@@ -290,7 +303,7 @@ static void handle_normal(Cache& cache, CacheEntry* entry, int origin_fd,
     entry->headers = out_headers;
     entry->headers_ready = true;
     entry->headers_cv.notify_all();
-    std::cout << "[Downloader] Заголовки готовы, начинаю стриминг тела.\n";
+    std::cerr  << "[Downloader] Заголовки готовы, начинаю стриминг тела.\n";
 
     long remaining = content_length;
     char buf[CHUNK_SIZE];
@@ -321,17 +334,17 @@ static void handle_normal(Cache& cache, CacheEntry* entry, int origin_fd,
         entry->completed = true;
     }
     entry->completion_cv.notify_all();
-    std::cout << "[Downloader] Скачивание завершено ("
+    std::cerr  << "[Downloader] Скачивание завершено ("
               << total_downloaded << " байт).\n";
     cache.release(entry->url);
 }
 
 void Downloader::run(Cache& cache, CacheEntry* entry,
     const std::string& host, const std::string& path) {
-    std::cout << "[Downloader] Поток начал скачивание: http://" << host << path << "\n";
+    std::cerr  << "[Downloader] Поток начал скачивание: http://" << host << path << "\n";
 
     
-    int origin_fd = connect_to_origin(host, 80);
+    int origin_fd = connect_to_origin(host, DEFAULT_ORIGIN_PORT);
     if (origin_fd < 0) {
         handle_error(cache, entry, -1);  
         return;
@@ -348,8 +361,8 @@ void Downloader::run(Cache& cache, CacheEntry* entry,
 
     const char* status = nullptr;
     int minor = 0, status_code = 0;
-    struct phr_header h[100];
-    size_t num_h = 100;
+    struct phr_header h[MAX_HEADERS_COUNT];
+    size_t num_h = MAX_HEADERS_COUNT;
     size_t msg_len = 0;
     ssize_t parsed = phr_parse_response(header_buf.data(), header_buf.size(),&minor, &status_code, &status,
                         &msg_len, h, &num_h, 0);
@@ -360,7 +373,7 @@ void Downloader::run(Cache& cache, CacheEntry* entry,
 
 
     ParsedHeaders ph = extract_headers(h, num_h);
-    std::cout << "[Downloader] Статус: " << status_code << ", CL: " << ph.content_length  << ", chunked: " << (ph.is_chunked ? "yes" : "no") << "\n";
+    std::cerr  << "[Downloader] Статус: " << status_code << ", CL: " << ph.content_length  << ", chunked: " << (ph.is_chunked ? "yes" : "no") << "\n";
 
    
     if (status_code != 200) {

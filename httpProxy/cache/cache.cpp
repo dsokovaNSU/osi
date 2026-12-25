@@ -37,7 +37,7 @@ void Cache::evict_oldest_locked() {
             current_total_bytes_ -= oldest->complete_data.size();
             lru_list_.pop_back();
             map_.erase(oldest->url);
-            std::cout << "[GC] Удалена запись: " << oldest->url  << " (освободилось " 
+            std::cerr << "[GC] Удалена запись: " << oldest->url  << " (освободилось " 
                       << oldest->complete_data.size() / 1024 / 1024 << " МБ)\n";
         } else {
             break;
@@ -80,6 +80,7 @@ void Cache::release(const std::string& key) {
     }
 }
 
+
 void Cache::remove_entry(const std::string& key) {
     std::lock_guard<std::mutex> lock(cache_mutex_);
     auto it = map_.find(key);
@@ -92,4 +93,9 @@ void Cache::remove_entry(const std::string& key) {
     current_total_bytes_ -= entry->complete_data.size();
     lru_list_.erase(entry->lru_pos);
     map_.erase(it);
+}
+
+void Cache::add_bytes(size_t bytes) {
+    std::lock_guard<std::mutex> lock(cache_mutex_);
+    current_total_bytes_ += bytes;
 }
