@@ -4,8 +4,10 @@
 
 class Downloader {
 public:
-    static void start_async(Cache& cache, CacheEntry* entry, const std::string& host,const std::string& path);
+  static void start_async(Cache &cache, CacheEntry *entry,
+                          const std::string &host, const std::string &path);
 
 private:
-    static void run(Cache& cache, CacheEntry* entry, const std::string& host, const std::string& path);
+  static void run(Cache &cache, CacheEntry *entry, const std::string &host,
+                  const std::string &path);
 };
